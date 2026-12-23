@@ -93,7 +93,8 @@ export function useQuestionPool(settings: LearningSettings, enabled = true) {
     const requestEpoch = requestEpochRef.current;
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeout = window.setTimeout(() => controller.abort(), 46_000);
+    // Сервер ждёт модель до 90 с; оборвать раньше — выбросить уже оплаченный пакет.
+    const timeout = window.setTimeout(() => controller.abort(), 100_000);
     const task = fetch("/api/questions/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

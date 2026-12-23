@@ -232,6 +232,7 @@ test("AITunnel batches keep their surplus and serve short ones", async () => {
     assert.ok(validPayload.questions.every((question) => question.options.length === 4));
 
     batchSize = 7;
+    const callsBeforePartial = upstreamCalls;
     const partialResponse = await invokeWorker(worker,
       new Request("http://localhost/api/questions/generate", {
         method: "POST",
@@ -253,7 +254,7 @@ test("AITunnel batches keep their surplus and serve short ones", async () => {
     // bill again on the client's retry.
     const partialPayload = await partialResponse.json();
     assert.equal(partialPayload.questions.length, 7);
-    assert.ok(upstreamCalls >= 3, "a short batch still tries the compatible retry path");
+    assert.equal(upstreamCalls, callsBeforePartial + 1, "a short batch is served, not retried");
 
     // A generation asks for ten even when the refill needs six, so four are
     // left over — and the next refill the pool can cover whole costs nothing.
