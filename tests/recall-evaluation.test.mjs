@@ -124,7 +124,8 @@ test("recall evaluation uses strict semantic JSON and falls back safely", async 
     const invalidResult = await invalidResponse.json();
     assert.equal(invalidResult.correct, false);
     assert.equal(invalidResult.evaluator, "local");
-    assert.equal(upstreamCalls, 5);
+    // The invalid answer was billed: no second attempt after it (the 400 on response_format above was free).
+    assert.equal(upstreamCalls, 4);
   } finally {
     globalThis.fetch = originalFetch;
   }
