@@ -164,7 +164,7 @@ test("question pool mirrors the non-blocking Odyssey lifecycle", async () => {
   assert.match(questions, /options: \[string, string, string, string\]/);
 });
 
-test("AITunnel batches are accepted only when all eight questions validate", async () => {
+test("AITunnel batches: full and short ones reach the game, one paid call each", async () => {
   const originalFetch = globalThis.fetch;
   const workerUrl = new URL("../dist/server/index.js", import.meta.url);
   workerUrl.searchParams.set("aitunnel-mock-test", String(process.pid) + "-" + Date.now());
@@ -226,6 +226,7 @@ test("AITunnel batches are accepted only when all eight questions validate", asy
     assert.ok(validPayload.questions.every((question) => question.options.length === 4));
 
     batchSize = 7;
+    const callsBeforePartial = upstreamCalls;
     const partialResponse = await invokeWorker(worker,
       new Request("http://localhost/api/questions/generate", {
         method: "POST",
@@ -242,8 +243,9 @@ test("AITunnel batches are accepted only when all eight questions validate", asy
       context,
     );
     assert.equal(partialResponse.status, 200);
-    assert.deepEqual(await partialResponse.json(), { questions: [] });
-    assert.ok(upstreamCalls >= 3, "partial batches should trigger the compatible retry path");
+    // Seven of eight were paid for: they reach the game, and no second paid call tops them up.
+    assert.equal((await partialResponse.json()).questions.length, 7);
+    assert.equal(upstreamCalls, callsBeforePartial + 1, "a short batch is served, not retried");
   } finally {
     globalThis.fetch = originalFetch;
   }

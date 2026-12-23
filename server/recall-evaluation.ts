@@ -1,7 +1,8 @@
 import { getRuntimeEnvironment } from "@/server/runtime-env";
 
-const DEFAULT_MODEL = "gpt-5.4";
-const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MODEL = "gpt-6-luna";
+// Первая попытка получает всё время: таймаут — оплаченный вызов, второй стоил бы столько же.
+const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_CHARACTERS = 64_000;
 
 let activeSemanticRequests = 0;
@@ -159,6 +160,10 @@ function configuration() {
       30_000,
     ),
     concurrency: boundedInteger(environment.RECALL_EVALUATION_CONCURRENCY, 6, 1, 20),
+    reasoningEffort: (() => {
+      const effort = String(environment.AI_REASONING_EFFORT ?? 'low').trim().toLowerCase();
+      return effort && effort !== 'off' ? effort : null;
+    })(),
   };
 }
 
@@ -248,6 +253,10 @@ function buildMessages(payload: RecallPayload) {
   ];
 }
 
+// API отказал с HTTP-статусом: запрос не принят и не тарифицируется — можно пробовать дальше.
+// null — модель ответила негодно или не успела: вызов оплачен, дальше не пробуем.
+const REFUSED = 'refused' as const;
+
 async function requestSemanticEvaluation(
   payload: RecallPayload,
   model: string,
@@ -266,8 +275,11 @@ async function requestSemanticEvaluation(
       },
       body: JSON.stringify({
         model,
-        max_tokens: 350,
+        // Рассуждение (даже reasoning_effort=low) тратит часть лимита: при 350 токенах
+        // gpt-5/gpt-6 отвечали пустым текстом, и вызов уходил впустую.
+        max_tokens: 1200,
         temperature: 0,
+        ...(config.reasoningEffort ? { reasoning_effort: config.reasoningEffort } : {}),
         messages: buildMessages(payload),
         ...(useStructuredOutput ? { response_format: { type: "json_object" } } : {}),
       }),
@@ -291,7 +303,7 @@ async function requestSemanticEvaluation(
       body += decoder.decode(value, { stream: true });
     }
     body += decoder.decode();
-    if (!response.ok) return null;
+    if (!response.ok) return REFUSED;
 
     let envelope: unknown;
     try {
@@ -324,19 +336,13 @@ export async function evaluateRecallAnswer(input: unknown): Promise<RecallEvalua
       { model, structured: true },
       { model, structured: false },
     ]);
-    for (const [index, attempt] of attempts.entries()) {
+    for (const attempt of attempts) {
       const remaining = deadline - Date.now();
       if (remaining < 100) break;
-      const attemptsLeft = attempts.length - index;
-      const attemptTimeout = Math.max(100, Math.floor(remaining / attemptsLeft));
-      const result = await requestSemanticEvaluation(
-        payload,
-        attempt.model,
-        attempt.structured,
-        attemptTimeout,
-        config,
-      );
+      const result = await requestSemanticEvaluation(payload, attempt.model, attempt.structured, remaining, config);
+      if (result === REFUSED) continue;
       if (result) return result;
+      break;
     }
     return exact;
   } finally {
